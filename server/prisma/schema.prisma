@@ -1,0 +1,180 @@
+// prisma/schema.prisma
+// Run: npx prisma migrate dev --name init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  TECHNICIAN
+  DEPT_HEAD
+  CUSTODIAN
+}
+
+enum AssetStatus {
+  OPERATIONAL
+  UNDER_MAINTENANCE
+  CRITICAL
+  DISPOSED
+  MISSING
+}
+
+enum AssetType {
+  DESKTOP_PC
+  LAPTOP
+  MONITOR
+  PRINTER
+  PROJECTOR
+  NETWORKING
+  SERVER
+  AIR_CONDITIONER
+  SMART_TV
+  LABORATORY_TOOL
+  FURNITURE
+  OTHER
+}
+
+enum MaintenanceType {
+  PREVENTIVE
+  CORRECTIVE
+  INSPECTION
+  REPLACEMENT
+}
+
+enum TransferStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+// ─── Models ──────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(CUSTODIAN)
+  department   String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  maintenanceLogs MaintenanceLog[]
+  auditLogs       AuditLog[]
+  assetTransfersFrom AssetTransfer[] @relation("TransferFrom")
+  assetTransfersTo   AssetTransfer[] @relation("TransferTo")
+
+  @@map("users")
+}
+
+model Laboratory {
+  id        String   @id @default(uuid())
+  name      String
+  building  String
+  floor     Int
+  room      String
+  capacity  Int?
+  createdAt DateTime @default(now())
+
+  assets Asset[]
+
+  @@map("laboratories")
+}
+
+model Asset {
+  id           String      @id @default(uuid())
+  assetTag     String      @unique   // e.g. PC-CY01-034
+  name         String
+  type         AssetType
+  brand        String?
+  model        String?
+  serialNumber String?     @unique
+  status       AssetStatus @default(OPERATIONAL)
+  condition    String?     // Good, Fair, Poor
+  purchaseDate DateTime?
+  purchaseCost Decimal?    @db.Decimal(10, 2)
+  warrantyEnd  DateTime?
+
+  // Location
+  laboratoryId     String?
+  laboratory       Laboratory? @relation(fields: [laboratoryId], references: [id])
+  assignedPersonnel String?
+
+  // Predictive fields
+  lastMaintenanceAt DateTime?
+  nextMaintenanceAt DateTime?
+  usageHours        Int       @default(0)
+  notes             String?
+
+  // QR
+  qrCode String? // base64 or URL
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  maintenanceLogs MaintenanceLog[]
+  transfers       AssetTransfer[]
+  auditLogs       AuditLog[]
+
+  @@map("assets")
+}
+
+model MaintenanceLog {
+  id              String          @id @default(uuid())
+  assetId         String
+  asset           Asset           @relation(fields: [assetId], references: [id])
+  performedById   String?
+  performedBy     User?           @relation(fields: [performedById], references: [id])
+  type            MaintenanceType
+  description     String
+  partsReplaced   String?
+  cost            Decimal?        @db.Decimal(10, 2)
+  performedAt     DateTime        @default(now())
+  nextScheduledAt DateTime?
+  createdAt       DateTime        @default(now())
+
+  @@map("maintenance_logs")
+}
+
+model AssetTransfer {
+  id           String         @id @default(uuid())
+  assetId      String
+  asset        Asset          @relation(fields: [assetId], references: [id])
+  fromUserId   String?
+  fromUser     User?          @relation("TransferFrom", fields: [fromUserId], references: [id])
+  toUserId     String?
+  toUser       User?          @relation("TransferTo", fields: [toUserId], references: [id])
+  fromLocation String?
+  toLocation   String?
+  reason       String?
+  status       TransferStatus @default(PENDING)
+  transferredAt DateTime      @default(now())
+  completedAt  DateTime?
+
+  @@map("asset_transfers")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  assetId   String?
+  asset     Asset?   @relation(fields: [assetId], references: [id])
+  action    String   // e.g. "ASSET_UPDATED", "QR_SCANNED", "MAINTENANCE_LOGGED"
+  details   Json?    // before/after state or metadata
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@map("audit_logs")
+}
